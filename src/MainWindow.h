@@ -68,6 +68,10 @@ private:
     QLineEdit *argumentsEdit;
     QWidget *startButton;
     void showProgramArguments();
+    QToolBar *linkBar;
+    QLineEdit *linkEdit;
+    QWidget *buildButton;
+    void showLinkOptions();
     QString sourcePath, executable, builtSource;
     bool active = false, building = false;
     bool stackVisible = true;

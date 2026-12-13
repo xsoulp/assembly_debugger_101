@@ -16,7 +16,9 @@ class DebuggerEngine : public QObject {
 public:
     explicit DebuggerEngine(QObject *parent = nullptr);
     ~DebuggerEngine();
-    void start(const QString &executable, const QStringList &arguments = {});
+    // Relative paths used by the program resolve from workingDirectory when given.
+    void start(const QString &executable, const QStringList &arguments = {},
+               const QString &workingDirectory = {});
     void step();
     void stop();
     void readMemory(quint64 address, int count, std::function<void(QByteArray)> callback);
@@ -29,6 +31,8 @@ public:
     quint64 rip = 0, flags = 0;
     int line = 0, instructionSize = 0;
     QString instruction;
+    // Name of the external function the last Step ran to completion, if any.
+    QString steppedOver;
 signals:
     void snapshot();
     void running();
@@ -41,6 +45,9 @@ private:
     QByteArray buffer;
     int token = 0;
     bool ready = false, terminating = false;
+    QString sourceFile;
+    bool stepFromCall = false;
+    quint64 stepReturn = 0;
     QMap<int, std::function<void(QString, Mi)>> pending;
     QStringList registerNames;
     std::unique_ptr<QTemporaryDir> outputDirectory;

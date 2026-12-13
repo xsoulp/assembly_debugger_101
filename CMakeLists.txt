@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ASM101 VERSION 1.2.0 LANGUAGES CXX)
+project(ASM101 VERSION 1.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_AUTOMOC ON)
 # Qt Gui probes XKB optionally; ASM101 does not need its development package.
@@ -48,6 +48,12 @@ target_link_libraries(arguments_integration PRIVATE asmcore Qt6::Test)
 target_compile_definitions(arguments_integration PRIVATE EXAMPLE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/arguments.asm")
 add_test(NAME arguments_integration COMMAND arguments_integration)
 set_tests_properties(arguments_integration PROPERTIES TIMEOUT 40 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(link_integration tests/link_integration.cpp src/MainWindow.cpp)
+target_link_libraries(link_integration PRIVATE asmcore Qt6::Test)
+target_compile_definitions(link_integration PRIVATE EXAMPLE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/link.asm")
+add_test(NAME link_integration COMMAND link_integration)
+set_tests_properties(link_integration PROPERTIES TIMEOUT 40 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(stdout_integration tests/stdout_integration.cpp src/MainWindow.cpp)
 target_link_libraries(stdout_integration PRIVATE asmcore Qt6::Test)

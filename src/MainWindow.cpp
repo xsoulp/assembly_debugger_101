@@ -73,7 +73,7 @@ MainWindow::MainWindow() {
         stdoutDecoder = QStringDecoder(QStringDecoder::Utf8);
         registers->values.clear();
         registers->updateValues({});
-        engine.start(executable, arguments.values);
+        engine.start(executable, arguments.values, QFileInfo(sourcePath).absolutePath());
         memory->resetSections();
         stackMemory->resetSections();
         stackTitle->setText("STACK · RSP — · scroll to explore");
@@ -95,9 +95,12 @@ MainWindow::MainWindow() {
     toolbar->widgetForAction(stopAction)->setObjectName("stopButton");
     startButton = toolbar->widgetForAction(startAction);
     startButton->installEventFilter(this);
+    buildButton = toolbar->widgetForAction(buildAction);
+    buildButton->installEventFilter(this);
     // Disabled buttons route context-menu events to the toolbar before a build.
     toolbar->installEventFilter(this);
     startAction->setToolTip("Start (F5) · Right-click or F11 for program arguments");
+    buildAction->setToolTip("Build (F7) · Right-click or F8 for extra link inputs");
     addToolBarBreak();
     argumentsBar = addToolBar("Program arguments");
     argumentsBar->setObjectName("programArgumentsBar");
@@ -132,6 +135,57 @@ MainWindow::MainWindow() {
         startAction->setToolTip(
             "Start (F5) · Right-click or F11 for program arguments\n" +
             (argumentsEdit->text().isEmpty() ? "No program arguments" : argumentsEdit->text()));
+    });
+    addToolBarBreak();
+    linkBar = addToolBar("Link inputs");
+    linkBar->setObjectName("linkOptionsBar");
+    linkBar->setMovable(false);
+    linkBar->addWidget(new QLabel("Link with"));
+    linkEdit = new QLineEdit;
+    linkEdit->setObjectName("linkOptionsEdit");
+    linkEdit->setPlaceholderText("e.g. bib.o other.o");
+    linkEdit->setClearButtonEnabled(true);
+    linkEdit->setToolTip(
+        "Extra object files or ld options added after program.o at the next Build. "
+        "Relative paths are resolved from the source file's folder. Separate with spaces; "
+        "use quotes for paths containing spaces.");
+    linkEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    linkBar->addWidget(linkEdit);
+    auto addObject = linkBar->addAction("Add…");
+    connect(addObject, &QAction::triggered, this, [this] {
+        const QString dir = sourcePath.isEmpty() ? QString() : QFileInfo(sourcePath).absolutePath();
+        const auto files = QFileDialog::getOpenFileNames(
+            this, "Add object files", dir, "Objects and libraries (*.o *.a);;All files (*)");
+        if (files.isEmpty())
+            return;
+        QStringList quoted;
+        for (QString file : files) {
+            if (!dir.isEmpty() && QFileInfo(file).absolutePath() == dir)
+                file = QFileInfo(file).fileName();
+            quoted << quoteProgramArguments({file});
+        }
+        const QString current = linkEdit->text().trimmed();
+        linkEdit->setText(current.isEmpty() ? quoted.join(' ') : current + ' ' + quoted.join(' '));
+    });
+    auto closeLink = linkBar->addAction("Hide (F8)");
+    connect(closeLink, &QAction::triggered, linkBar, &QToolBar::hide);
+    linkBar->hide();
+    auto linkShortcut = new QShortcut(QKeySequence(Qt::Key_F8), this);
+    connect(linkShortcut, &QShortcut::activated, this, [this] {
+        if (linkBar->isVisible())
+            linkBar->hide();
+        else
+            showLinkOptions();
+    });
+    connect(linkEdit, &QLineEdit::returnPressed, linkBar, &QToolBar::hide);
+    connect(linkEdit, &QLineEdit::textChanged, this, [this] {
+        // Linked inputs change the program, so require a fresh build.
+        executable.clear();
+        linkEdit->setAccessibleDescription(parseProgramArguments(linkEdit->text()).error);
+        buildAction->setToolTip("Build (F7) · Right-click or F8 for extra link inputs\n" +
+                                (linkEdit->text().isEmpty() ? "No extra link inputs"
+                                                            : "ld program.o " + linkEdit->text()));
+        syncActions();
     });
     toolbar->addSeparator();
     position = new QLabel("RIP  —");
@@ -426,6 +480,14 @@ void MainWindow::syncActions() {
     stepAction->setEnabled(active && engine.paused() && !moveBusy);
     stopAction->setEnabled(active);
     argumentsEdit->setReadOnly(active || building);
+    linkEdit->setReadOnly(active || building);
+}
+void MainWindow::showLinkOptions() {
+    cancelMove();
+    syncActions();
+    linkBar->show();
+    linkEdit->setFocus(Qt::ShortcutFocusReason);
+    linkEdit->selectAll();
 }
 void MainWindow::showProgramArguments() {
     cancelMove();
@@ -459,10 +521,18 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::ContextMenu) {
         auto context = static_cast<QContextMenuEvent *>(event);
         auto widget = qobject_cast<QWidget *>(watched);
-        if (watched == startButton ||
-            (widget && widget == startButton->parentWidget() &&
-             startButton->rect().contains(startButton->mapFromGlobal(context->globalPos())))) {
+        auto hits = [&](QWidget *button) {
+            return watched == button ||
+                   (widget && widget == button->parentWidget() &&
+                    button->rect().contains(button->mapFromGlobal(context->globalPos())));
+        };
+        if (hits(startButton)) {
             showProgramArguments();
+            context->accept();
+            return true;
+        }
+        if (hits(buildButton)) {
+            showLinkOptions();
             context->accept();
             return true;
         }
@@ -540,6 +610,12 @@ void MainWindow::open() {
     syncActions();
 }
 void MainWindow::build() {
+    const auto linkInputs = parseProgramArguments(linkEdit->text());
+    if (!linkInputs.error.isEmpty()) {
+        showLinkOptions();
+        statusBar()->showMessage("Link inputs: " + linkInputs.error);
+        return;
+    }
     if (!save())
         return;
     executable.clear();
@@ -551,7 +627,7 @@ void MainWindow::build() {
     editor->setReadOnly(true);
     disconnect(&builder, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, nullptr);
     connect(&builder, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, obj, target](int code, QProcess::ExitStatus status) {
+            [this, obj, target, linkInputs](int code, QProcess::ExitStatus status) {
                 if (code || status != QProcess::NormalExit) {
                     building = false;
                     editor->setReadOnly(false);
@@ -574,7 +650,8 @@ void MainWindow::build() {
                             syncActions();
                         });
                 statusBar()->showMessage("Linking…");
-                builder.start("ld", {obj, "-o", target});
+                builder.start("ld",
+                              QStringList{obj} + linkInputs.values + QStringList{"-o", target});
             });
     builder.setWorkingDirectory(QFileInfo(sourcePath).absolutePath());
     builder.start("nasm", {"-f", "elf64", "-g", "-F", "dwarf", sourcePath, "-o", obj});
@@ -594,7 +671,11 @@ void MainWindow::updateSnapshot() {
     stackMemory->refresh();
     animateMove();
     syncActions();
-    statusBar()->showMessage("Stopped · next machine instruction ready · F10 to step");
+    statusBar()->showMessage(
+        engine.steppedOver.isEmpty()
+            ? "Stopped · next machine instruction ready · F10 to step"
+            : "Stepped over " + engine.steppedOver +
+                  " (no source in this file) · next machine instruction ready · F10 to step");
 }
 void MainWindow::closeEvent(QCloseEvent *e) {
     if (!confirmDiscard()) {

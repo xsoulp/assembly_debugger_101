@@ -97,7 +97,8 @@ void DebuggerEngine::command(QString c, std::function<void(QString, Mi)> cb, boo
     };
     process.write(QString::number(t).toUtf8() + c.toUtf8() + "\n");
 }
-void DebuggerEngine::start(const QString &path, const QStringList &arguments) {
+void DebuggerEngine::start(const QString &path, const QStringList &arguments,
+                           const QString &workingDirectory) {
     if (process.state() != QProcess::NotRunning) {
         emit error("Stop the current session first.");
         return;
@@ -115,6 +116,9 @@ void DebuggerEngine::start(const QString &path, const QStringList &arguments) {
     registerNames.clear();
     ready = false;
     terminating = false;
+    sourceFile.clear();
+    stepFromCall = false;
+    steppedOver.clear();
     buffer.clear();
     connect(
         &process, &QProcess::started, this,
@@ -148,6 +152,8 @@ void DebuggerEngine::start(const QString &path, const QStringList &arguments) {
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("SHELL", "/bin/sh");
     process.setProcessEnvironment(environment);
+    // GDB's inferior inherits GDB's current directory.
+    process.setWorkingDirectory(workingDirectory);
     process.start("gdb", {"--quiet", "--nx", "--interpreter=mi2"});
 }
 void DebuggerEngine::consume() {
@@ -176,14 +182,41 @@ void DebuggerEngine::consume() {
             if (m["reason"].text.startsWith("exited")) {
                 ready = false;
                 command("-gdb-exit");
-            } else if (!terminating)
+            } else if (!terminating) {
+                const Mi &frame = m["frame"];
+                QString file = frame["fullname"].text;
+                if (file.isEmpty())
+                    file = frame["file"].text;
+                if (sourceFile.isEmpty())
+                    sourceFile = file;
+                // A CALL into code without lines in the debugged source (a linked
+                // object or library) runs to its return address as one Step.
+                if (stepFromCall && m["reason"].text == "end-stepping-range" &&
+                    file != sourceFile) {
+                    stepFromCall = false;
+                    steppedOver = frame["func"].text;
+                    if (steppedOver.isEmpty() || steppedOver == "??")
+                        steppedOver = frame["addr"].text;
+                    command(QString("-break-insert -t *0x%1").arg(stepReturn, 0, 16),
+                            [this](QString result, Mi) {
+                                if (result == "done")
+                                    command("-exec-continue");
+                            });
+                    continue;
+                }
+                stepFromCall = false;
                 refresh(m);
+            }
         }
     }
 }
 void DebuggerEngine::refresh(const Mi &record) {
     ready = false;
-    line = record["frame"]["line"].text.toInt();
+    QString file = record["frame"]["fullname"].text;
+    if (file.isEmpty())
+        file = record["frame"]["file"].text;
+    // Line numbers from another source file would highlight unrelated lines.
+    line = file == sourceFile ? record["frame"]["line"].text.toInt() : 0;
     command("-data-list-register-values x", [this](QString result, Mi m) {
         if (result != "done")
             return;
@@ -219,6 +252,9 @@ void DebuggerEngine::refresh(const Mi &record) {
 void DebuggerEngine::step() {
     if (ready) {
         ready = false;
+        steppedOver.clear();
+        stepFromCall = instruction.trimmed().startsWith("call");
+        stepReturn = rip + quint64(instructionSize);
         command("-exec-step-instruction");
     }
 }

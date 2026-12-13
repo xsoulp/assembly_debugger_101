@@ -1,22 +1,22 @@
-# ASM101 1.2.0
+# ASM101 1.3.0
 
 Native x86-64 assembly debugging for Ubuntu 24.04 amd64, using real NASM, ld and GDB.
 
 ## New features
 
-- **Program arguments:** right-click Start or press **F11** to enter arguments. Quotes group text, empty arguments are supported, and values are passed literally. The real Linux initial stack contains `argc` and `argv`.
-- **Scrollable, resizable stack:** inspect addresses above and below RSP in a window extending 64 KiB each way from the initial stack pointer. Drag the RAM/STACK divider to resize the panel. Memory loads on demand.
-- **RSP focus and precise scrolling:** the stack centers on RSP at Start and when it changes. Each wheel notch or scrollbar arrow click moves one row. Click **stack (RSP)** or **base (RBP)** in the heading to jump to that pointer. Larger, bold byte labels keep both pointers readable.
-- **Stdout panel:** view live program output at the bottom left. **F9** or **View → Stdout** hides/restores it; Clear empties the viewer. Capture continues while hidden, output survives exit/Stop, and a new Start clears it. UTF-8 and writes without a newline are supported. This is a stdout-only viewer; interactive stdin, stderr and terminal escape processing are not included.
-- **Per-byte ASCII:** click a RAM or stack byte to toggle hex/ASCII, such as `41` ↔ `A`. Hover for its address, hex, decimal and ASCII interpretation. This changes only the display. Control characters use visible markers/escapes; a new run restores hex.
-- **More stack transfers:** animate word/qword PUSH/POP between registers, memory and stack, including RSP-relative operands and R8–R15. The register panel now includes all 16 general-purpose registers.
+- **Link with external objects:** right-click Build or press **F8** to show the **Link with** field. List extra object files, archives or `ld` options, such as `bib.o`, and they are linked after the program's own object. Relative paths resolve from the source file's folder, **Add…** picks files with a dialog, and quotes handle paths with spaces. Changing the field requires a new Build.
+- **Step over library calls:** Step on a `call` into code from another source file, such as a course library, runs that function to its return as one step, and the status bar names the function. Calls to functions in your own file still step inside. If the program stops in foreign code, the editor no longer highlights an unrelated line.
+
+## Fixes
+
+- **Working directory:** the program now runs in the source file's folder, like Build. Relative file names in program arguments, such as `image.bmp`, are found next to the `.asm` file, and output files are created there.
 
 ## Download and install
 
-Download `asm101_1.2.0-1_amd64.deb` and optionally verify it with `SHA256SUMS`.
+Download `asm101_1.3.0-1_amd64.deb` and optionally verify it with `SHA256SUMS`.
 
 ```sh
-sudo apt install ./asm101_1.2.0-1_amd64.deb
+sudo apt install ./asm101_1.3.0-1_amd64.deb
 ```
 
 Launch **ASM101** from the applications menu or run `asm101`.
@@ -27,4 +27,4 @@ This desktop release comes from `main`. Android development remains on the separ
 
 ## Validation
 
-The release build runs nine integration tests covering real GDB execution, memory/symbols, stack transfers and pointer labels, program arguments, stdout capture and per-byte ASCII interaction.
+The release build runs ten integration tests covering real GDB execution, memory/symbols, stack transfers and pointer labels, program arguments, stdout capture, per-byte ASCII interaction, and linking with an external object that has its own debug information.
